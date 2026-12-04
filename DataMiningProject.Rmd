@@ -563,6 +563,73 @@ table(part)
 prop.table(table(part, data.tree$is_canceled), 1)   # cancel rate in each set
 ```
 
+
+
+## Decision Tree
+
+Checking an initial tree assuming no pruning (cp = 0.005) to see the complexity parameter table and the tree structure.
+```{r}
+tree_initial <- rpart(is_canceled ~ ., data = data.tree[train, ], control = rpart.control(cp = .005))
+printcp(tree_initial)
+```
+
+
+
+
+```{r fig.width = 20, fig.height = 10}
+plot(as.party(tree_initial))
+```
+
+
+
+
+### Model pruning on F-score USING alternative cutoff
+```{r}
+tree <- rpart(is_canceled ~ ., data = data.tree[train, ], control = rpart.control(cp = 0))
+
+cp_seq = tree$cptable[, 1]
+fscore <- numeric()
+fscore[1] <- 0
+for (i in 2:length(cp_seq)) {
+  tree_prob = predict(prune(tree, cp = cp_seq[i]), data.tree[valid, ], type = "prob")[, 2] 
+  rocCurve_tree <- roc(data.tree$is_canceled[valid], tree_prob, quiet = TRUE)
+  treeThresh <- coords(rocCurve_tree, x = "best", best.method = "closest.topleft")
+  tree_class <- as.factor(ifelse(tree_prob >= treeThresh$threshold, 1, 0))
+  fscore[i] <- confusionMatrix(tree_class, data.tree$is_canceled[valid], positive = "1")$byClass["F1"]
+}
+
+plot(tree$cptable[, 'nsplit'] + 1, fscore,
+     type = "o", xlab = "Number of Leaves", ylab = "F-score")
+```
+
+
+
+
+### Final model
+```{r, fig.height = 100}
+tree_final <- prune(tree, cp = cp_seq[which.max(fscore)])  # max F-score = .639813
+# F-Score: .5915870 if cp = .005; .6016427 if cp = .001
+plot(as.party(tree_final))
+```
+
+
+
+### Finding the best threshold for the final model
+```{r}
+tree_prob <- predict(tree_final, data.tree[valid, ], type = "prob")[, 2] 
+rocCurve_tree <- roc(data.tree$is_canceled[valid], tree_prob, quiet = TRUE)
+treeThresh <- coords(rocCurve_tree, x = "best", best.method = "closest.topleft")
+treeThresh
+```
+
+
+Variable Importance for the final model
+```{r}
+tree_final$variable.importance 
+```
+
+
+
 ## Random Forest
 
 #### Using internal downsampling (because of class imbalance)
