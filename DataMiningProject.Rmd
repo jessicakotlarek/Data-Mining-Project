@@ -16,9 +16,12 @@ library(tidyverse)
 library(skimr)
 library(fBasics)
 library(caret)
-library(rpart)
 library(partykit)
 library(pROC)
+library(caTools)
+library(rpart)
+library(ROCR)
+library(randomForest)
 ```
 
 # 1. Load the Data
@@ -165,7 +168,7 @@ hotels_raw <- hotels_raw |> droplevels()
 
 - After this data cleaning, we are now left with:
 
-  -  87,230 bookings
+  - 87,230 bookings
 
   - 29 potential variables
 
@@ -490,7 +493,7 @@ hotels_xf_final <- hotels_xf |>
 
   - total_guests
 
-- SRT TRANSFORMING
+- SQRT TRANSFORMING
 
   - adr
 
@@ -501,3 +504,63 @@ Our dataset is already complete case (we dropped the 7 observations with NAs)
 For logistic regression AND tree based models: our dataset will be the same for all models since since we decided not to impute for the 7 missing values, rather we dropped these observations
 
 - So, all models can learn from the same points
+
+# Phase 2: Predictive Modeling
+
+## Model data
+
+- Inputs come from the Phase 1 "consider" list, plus market_segment, distribution_channel, customer_type and arrival_date_month (all strong in Table 1)
+- total_nights and total_guests replace their parts (stays_in\_\*, adults, children, babies), which are redundant
+- previous_cancellations and previous_bookings_not_canceled are almost all zeros, so they become yes/no flags
+- required_car_parking_spaces is left out: no booking with a parking request was ever canceled, so it may be recorded after arrival (possible leakage)
+- Trees and random forests don't need transformations, so they use the untransformed data
+
+```{r}
+model_vars <- c("is_canceled", "hotel", "country", "deposit_type", "customer_type",
+                "market_segment", "distribution_channel", "arrival_date_month",
+                "lead_time", "adr", "total_nights", "total_guests",
+                "total_of_special_requests", "has_company", "is_repeated_guest",
+                "prev_cancel_flag", "prev_booking_flag")
+
+# untransformed data: decision tree + random forest
+data.tree <- hotels_raw |>
+    mutate(prev_cancel_flag  = as.factor(ifelse(previous_cancellations > 0, 1, 0)),
+           prev_booking_flag = as.factor(ifelse(previous_bookings_not_canceled > 0, 1, 0))) |>
+    select(all_of(model_vars)) |>
+    as.data.frame()
+
+# transformed data: logistic regression
+# month is unordered here so glm gives one coefficient per month (not polynomial contrasts)
+data.reg <- hotels_xf_final |>
+    mutate(prev_cancel_flag  = as.factor(ifelse(previous_cancellations > 0, 1, 0)),
+           prev_booking_flag = as.factor(ifelse(previous_bookings_not_canceled > 0, 1, 0)),
+           arrival_date_month = factor(arrival_date_month, ordered = FALSE)) |>
+    select(all_of(model_vars)) |>
+    as.data.frame()
+
+str(data.tree)
+colSums(is.na(data.tree))   # should all be 0
+```
+
+## Partitioning: 60% training / 20% validation / 20% test
+
+Stratified on the target, so each set keeps the 27.5% cancellation rate
+
+```{r}
+set.seed(1234)
+split1 <- sample.split(data.tree$is_canceled, SplitRatio = 0.6)          # 60% training
+set.seed(1234)
+split2 <- sample.split(data.tree$is_canceled[!split1], SplitRatio = 0.5) # split the other 40% in half
+
+part <- rep("train", nrow(data.tree))
+part[!split1] <- ifelse(split2, "valid", "test")
+
+train <- part == "train"
+valid <- part == "valid"
+test  <- part == "test"
+
+table(part)
+prop.table(table(part, data.tree$is_canceled), 1)   # cancel rate in each set
+```
+
+
