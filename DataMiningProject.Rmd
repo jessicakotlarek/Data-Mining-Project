@@ -564,3 +564,17 @@ prop.table(table(part, data.tree$is_canceled), 1)   # cancel rate in each set
 ```
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
