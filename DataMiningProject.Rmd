@@ -821,6 +821,31 @@ reg.step.f1 <- confusionMatrix(
 reg.step.f1
 ```
 
+#### Trying a different classification cutoff
+
+```{r}
+# Try different classification cutoffs
+cutoffs <- seq(0.1, 0.9, 0.01)
+
+f1.scores <- sapply(cutoffs, function(cutoff) {
+    
+    predicted <- ifelse(reg.step.prob > cutoff, 1, 0)
+    
+    confusionMatrix(
+        factor(predicted, levels = c("0", "1")),
+        actual, positive = "1"
+    )$byClass["F1"]
+    
+})
+
+# Find cutoff with highest F1
+best.cutoff <- cutoffs[which.max(f1.scores)]
+best.cutoff
+
+# Highest validation F1
+max(f1.scores)
+```
+
 ### Variable Importance
 
 ```{r}
@@ -851,7 +876,7 @@ summary(reg.poly)
 reg.poly.step <- step(reg.poly, k = log(n), trace = FALSE)
 summary(reg.poly.step)
 reg.poly.step.prob <- predict(reg.poly.step, data.reg[valid,], type = "response")
-reg.poly.step.class <- ifelse(reg.poly.step.prob > 0.5, 1, 0)
+reg.poly.step.class <- ifelse(reg.poly.step.prob > 0.31, 1, 0)
 
 # Validation F1 score
 reg.poly.step.f1 <- confusionMatrix(
@@ -862,12 +887,12 @@ reg.poly.step.f1 <- confusionMatrix(
 )$byClass["F1"]
 
 # Compare original and polynomial F1 scores
-c(Original = reg.step.f1, Polynomial = reg.poly.step.f1)
+c(Original = max(f1.scores), Polynomial = reg.poly.step.f1)
 ```
 
 ## Selecting best model
 
-Random forest has a F1 score of .66, decision tree has a F1 score of .64, and logistic regression has a F1 score of .54. Given this information, we will move forward with the test data on the random forest model.
+Random forest has a F1 score of .66, decision tree has a F1 score of .64, and logistic regression has a F1 score of .61. Given this information, we will move forward with the test data on the random forest model.
 
 ```{r}
 # Random forest on test data (uses the cutoff chosen on validation = 0.45)
