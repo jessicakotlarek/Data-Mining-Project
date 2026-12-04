@@ -731,6 +731,8 @@ varImpPlot(RF)
 
   - It's better on the two cutoff-free measures (AUC and OOB error)
 
+## Random Forest Training OOB Error: 20.84%
+
 ## Random Forest Validation F1: 0.66
 
 ## Using MeanDecreaseAccuracy, the most important variables are:
@@ -868,5 +870,26 @@ c(Original = reg.step.f1, Polynomial = reg.poly.step.f1)
 Random forest has a F1 score of .66, decision tree has a F1 score of .64, and logistic regression has a F1 score of .54. Given this information, we will move forward with the test data on the random forest model.
 
 ```{r}
+# Random forest on test data (uses the cutoff chosen on validation = 0.45)
+RF.prob.test <- predict(RF, data.tree[test, ], type = "prob")[, 2]
+RF.class.test <- as.factor(ifelse(RF.prob.test >= rfThresh$threshold[1], 1, 0))
 
+confusionMatrix(RF.class.test, data.tree$is_canceled[test], positive = "1", mode = "everything")
+auc(roc(data.tree$is_canceled[test], RF.prob.test, quiet = TRUE))
 ```
+
+- The test results are almost identical to validation
+
+  - this is really good- the model works just as well on bookings it has never seen
+
+- No overfitting: every metric is within half a percentage point of validation
+
+- **What the test results mean in our scenario:**
+
+  - **Recall 0.81:** the model catches about 81% of cancellations (3,880 of 4,801).
+
+  - **Precision 0.56:** of the bookings it flags as likely to cancel, 56% actually do
+
+  - **Accuracy 0.776**: not trustworthy/reliable with unbalanced data
+
+  - **F1** 0.665 on test vs 0.667 on validation
