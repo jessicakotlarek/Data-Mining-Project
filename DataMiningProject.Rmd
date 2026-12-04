@@ -563,4 +563,123 @@ table(part)
 prop.table(table(part, data.tree$is_canceled), 1)   # cancel rate in each set
 ```
 
+## Random Forest
 
+#### Using internal downsampling (because of class imbalance)
+
+#### data.tree is the cleaned dataset we are using for random forest and decision tree
+
+```{r}
+# minority class size
+minor <- unname(summary(data.tree$is_canceled[train])[2])
+
+set.seed(1234)
+RF <- randomForest(is_canceled ~ ., data = data.tree[train, ],
+                   ## the OOB error levels off around 200
+                   ntree = 201,
+                   strata = data.tree$is_canceled[train],
+                   sampsize = c(minor, minor),
+                   importance = TRUE)
+print(RF)
+plot(RF)   # OOB error is OOB MISC (in black), it seems to level off around around 200 ^ adjusted above from 501
+```
+
+```{r}
+# Making predictions
+RF.prob <- predict(RF, data.tree[valid, ], type = "prob")[, 2]
+rocCurve.rf <- roc(data.tree$is_canceled[valid], RF.prob, quiet = TRUE)
+rfThresh <- coords(rocCurve.rf, x = "best", best.method = "closest.topleft")
+rfThresh
+RF.class <- as.factor(ifelse(RF.prob >= rfThresh$threshold[1], 1, 0))
+
+confusionMatrix(RF.class, data.tree$is_canceled[valid], positive = "1", mode = "everything")
+auc(rocCurve.rf)
+
+# Variable importance 
+RF$importance
+varImpPlot(RF)
+```
+
+### Tuning mtry (best = 6)
+
+```{r}
+m <- seq(2, 7)
+fscore.seq <- numeric()
+
+for (i in 1:length(m)) {
+    set.seed(1234)
+    rf <- randomForest(is_canceled ~ ., data = data.tree[train, ],
+                       ntree = 201, mtry = m[i],
+                       strata = data.tree$is_canceled[train], sampsize = c(minor, minor))
+    rf.prob <- predict(rf, newdata = data.tree[valid, ], type = "prob")[, 2]
+    rfr <- roc(data.tree$is_canceled[valid], rf.prob, quiet = TRUE)
+    th <- coords(rfr, x = "best", best.method = "closest.topleft")$threshold[1]
+    rf.class <- as.factor(ifelse(rf.prob >= th, 1, 0))
+    fscore.seq[i] <- confusionMatrix(rf.class, data.tree$is_canceled[valid], positive = "1")$byClass["F1"]
+}
+
+plot(m, fscore.seq, pch = 19, col = "blue", type = "b",
+     ylab = "F-score", xlab = "Number of Predictors considered at each split")
+
+m.best <- m[which.max(fscore.seq)]
+m.best
+# m.best is 6
+```
+
+#### Assigning m.best = 6 to mtry in the RF and rerun it
+
+```{r}
+# minority class size
+minor <- unname(summary(data.tree$is_canceled[train])[2])
+
+set.seed(1234)
+RF <- randomForest(is_canceled ~ ., data = data.tree[train, ],
+                   ntree = 201,
+                   mtry = m.best,      # 6, from tuning
+                   strata = data.tree$is_canceled[train],
+                   sampsize = c(minor, minor),
+                   importance = TRUE)
+print(RF)
+```
+
+### Seeing if the predictions improved after tuning mtry
+
+```{r}
+# Making predictions
+RF.prob <- predict(RF, data.tree[valid, ], type = "prob")[, 2]
+rocCurve.rf <- roc(data.tree$is_canceled[valid], RF.prob, quiet = TRUE)
+rfThresh <- coords(rocCurve.rf, x = "best", best.method = "closest.topleft")
+rfThresh
+RF.class <- as.factor(ifelse(RF.prob >= rfThresh$threshold[1], 1, 0))
+
+confusionMatrix(RF.class, data.tree$is_canceled[valid], positive = "1", mode = "everything")
+auc(rocCurve.rf)
+
+# Variable importance 
+RF$importance
+varImpPlot(RF)
+```
+
+## Changes with mtry = 6
+
+#### - OOB error (21.45% -\> 20.84%) and AUC (.862 -\> .867) improved slightly
+
+#### - F1 stays the same (0.66)
+
+#### - Recall improved (.796 -\> .813) (catches more cancellations\* but also flags more guests who would have shown up)
+
+- Keep mtry = 6
+
+  - Higher recall fits goal of catching cancellations
+
+  - It's better on the two cutoff-free measures (AUC and OOB error)
+
+## Random Forest Validation F1: 0.66
+
+## Using MeanDecreaseAccuracy, the most important variables are:
+
+Using Mean Decrease Accuracy over Mean Decrease Gini becuase Gini is biased toward continuous variables like adr and lead time, because they offer many split points
+
+- total_of_special_requests
+- lead_time
+- country
