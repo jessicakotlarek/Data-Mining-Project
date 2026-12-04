@@ -22,6 +22,7 @@ library(caTools)
 library(rpart)
 library(ROCR)
 library(randomForest)
+library(car)
 ```
 
 # 1. Load the Data
@@ -563,27 +564,21 @@ table(part)
 prop.table(table(part, data.tree$is_canceled), 1)   # cancel rate in each set
 ```
 
-
-
 ## Decision Tree
 
 Checking an initial tree assuming no pruning (cp = 0.005) to see the complexity parameter table and the tree structure.
+
 ```{r}
 tree_initial <- rpart(is_canceled ~ ., data = data.tree[train, ], control = rpart.control(cp = .005))
 printcp(tree_initial)
 ```
 
-
-
-
 ```{r fig.width = 20, fig.height = 10}
 plot(as.party(tree_initial))
 ```
 
-
-
-
 ### Model pruning on F-score USING alternative cutoff
+
 ```{r}
 tree <- rpart(is_canceled ~ ., data = data.tree[train, ], control = rpart.control(cp = 0))
 
@@ -602,19 +597,16 @@ plot(tree$cptable[, 'nsplit'] + 1, fscore,
      type = "o", xlab = "Number of Leaves", ylab = "F-score")
 ```
 
-
-
-
 ### Final model
+
 ```{r, fig.height = 100}
 tree_final <- prune(tree, cp = cp_seq[which.max(fscore)])  # max F-score = .639813
 # F-Score: .5915870 if cp = .005; .6016427 if cp = .001
 plot(as.party(tree_final))
 ```
 
-
-
 ### Finding the best threshold for the final model
+
 ```{r}
 tree_prob <- predict(tree_final, data.tree[valid, ], type = "prob")[, 2] 
 rocCurve_tree <- roc(data.tree$is_canceled[valid], tree_prob, quiet = TRUE)
@@ -622,13 +614,11 @@ treeThresh <- coords(rocCurve_tree, x = "best", best.method = "closest.topleft")
 treeThresh
 ```
 
-
 Variable Importance for the final model
+
 ```{r}
 tree_final$variable.importance 
 ```
-
-
 
 ## Random Forest
 
@@ -750,3 +740,133 @@ Using Mean Decrease Accuracy over Mean Decrease Gini becuase Gini is biased towa
 - total_of_special_requests
 - lead_time
 - country
+
+## Logistic Regression
+
+### Checking Multicollinearity of Full Model
+
+```{r}
+levels(data.reg$is_canceled) #check primary outcome
+
+# Build full model 
+full <- glm(is_canceled ~ ., family = binomial,
+            data = data.reg[train, ])
+summary(full)
+
+#check multicollinearity
+#check VIF of the full model
+vif.full <- vif(full)
+vif.full
+```
+
+### Removing two variables
+
+```{r}
+# Full model without two potentially redundant predictors
+full2 <- update(
+    full,
+    . ~ . - distribution_channel - prev_booking_flag
+)
+summary(full2)
+
+# Check VIF again
+vif(full2)
+```
+
+### Stepwise, forward, backward selection
+
+```{r}
+# Null model
+null2 <- glm(is_canceled ~ 1, family = binomial,
+             data = data.reg[train, ])
+
+n <- sum(train)
+
+# Stepwise selection
+reg.step <- step(null2, scope = formula(full2), direction = "both", k = log(n), trace = FALSE)
+summary(reg.step)
+reg.step.prob <- predict(reg.step, data.reg[valid,], type = "response")
+reg.step.class <- ifelse(reg.step.prob > 0.5, 1, 0)
+
+
+# Forward selection
+reg.fwd <- step(null2, scope = formula(full2), direction = "forward", k = log(n), trace = FALSE)
+summary(reg.fwd)
+reg.fwd.prob <- predict(reg.fwd, data.reg[valid,], type = "response")
+reg.fwd.class <- ifelse(reg.fwd.prob > 0.5, 1, 0)
+
+
+# Backward selection
+reg.bwd <- step(full2, direction = "backward", k = log(n), trace = FALSE)
+summary(reg.bwd)
+reg.bwd.prob <- predict(reg.bwd, data.reg[valid,], type = "response")
+reg.bwd.class <- ifelse(reg.bwd.prob > 0.5, 1, 0)
+```
+
+### F1 Score
+
+```{r}
+# Actual validation outcomes
+actual <- factor(data.reg$is_canceled[valid],
+                 levels = c("0", "1"))
+
+# Stepwise F1
+reg.step.f1 <- confusionMatrix(
+    factor(reg.step.class, levels = c("0", "1")),
+    actual, positive = "1"
+)$byClass["F1"]
+
+reg.step.f1
+```
+
+### Variable Importance
+
+```{r}
+#Variable importance
+varImp(reg.step) # absolute value of z stat
+varImp(reg.step) |> arrange((desc(Overall)))
+```
+
+### Polynomial Regression
+
+```{r}
+# Extract variable names from selected model
+vars.poly <- attr(terms(reg.step), "term.labels")
+vars.poly <- c(vars.poly, "is_canceled")
+
+
+# Polynomial regression
+reg.poly <- glm(is_canceled ~ . +
+                    I(lead_time^2) +
+                    I(adr^2) +
+                    I(total_nights^2),
+                family = binomial,
+                data = data.reg[train, vars.poly])
+
+summary(reg.poly)
+
+# Backward selection 
+reg.poly.step <- step(reg.poly, k = log(n), trace = FALSE)
+summary(reg.poly.step)
+reg.poly.step.prob <- predict(reg.poly.step, data.reg[valid,], type = "response")
+reg.poly.step.class <- ifelse(reg.poly.step.prob > 0.5, 1, 0)
+
+# Validation F1 score
+reg.poly.step.f1 <- confusionMatrix(
+    factor(reg.poly.step.class, levels = c("0", "1")),
+    factor(data.reg$is_canceled[valid],
+           levels = c("0", "1")),
+    positive = "1"
+)$byClass["F1"]
+
+# Compare original and polynomial F1 scores
+c(Original = reg.step.f1, Polynomial = reg.poly.step.f1)
+```
+
+## Selecting best model
+
+Random forest has a F1 score of .66, decision tree has a F1 score of .64, and logistic regression has a F1 score of .54. Given this information, we will move forward with the test data on the random forest model.
+
+```{r}
+
+```
