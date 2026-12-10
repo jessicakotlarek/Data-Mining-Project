@@ -577,10 +577,31 @@ printcp(tree_initial)
 plot(as.party(tree_initial))
 ```
 
+
+```{r}
+tree_prob <- predict(tree_initial, data.tree[valid, ], type = "prob")[, 2]
+rocCurve_tree <- roc(response = data.tree$is_canceled[valid], 
+                     predictor = tree_prob)
+auc(rocCurve_tree)
+summary(tree_initial)
+```
+
+
+### Finding Original Misclassification
+
+```{r}
+tree_predict <- predict(prune(tree_initial, cp = .005), data.tree[valid, ], type = "class")
+cm <- table(data.tree$is_canceled[valid], tree_predict)   # confusion matrix to compare predictions with actual values
+misc <- (cm[1, 2] + cm[2, 1]) / sum(cm)
+misc
+```
+The initial tree has a misclassification rate of .2128. However, our target is unbalanced, so we should use an alternative cutoff.
+
+
 ### Model pruning on F-score USING alternative cutoff
 
 ```{r}
-tree <- rpart(is_canceled ~ ., data = data.tree[train, ], control = rpart.control(cp = 0))
+tree <- rpart(is_canceled ~ ., data = data.tree[train, ], control = rpart.control(cp = 0)) # Tested with .005, .001
 
 cp_seq = tree$cptable[, 1]
 fscore <- numeric()
@@ -597,13 +618,25 @@ plot(tree$cptable[, 'nsplit'] + 1, fscore,
      type = "o", xlab = "Number of Leaves", ylab = "F-score")
 ```
 
+
+
 ### Final model
 
-```{r, fig.height = 100}
+```{r}
 tree_final <- prune(tree, cp = cp_seq[which.max(fscore)])  # max F-score = .639813
 # F-Score: .5915870 if cp = .005; .6016427 if cp = .001
+max(fscore)
+summary(tree_final)
+```
+
+When the model is built with a cp threshold of .005, the maximum F-score is .5915870. When the model is built with a cp threshold of .001, the maximum F-score is .6016427. We will test a cp threshold of 0 for our final model.
+
+With no threshold, allowing the tree to grow as deep as possible, we can achieve a model with an validation F-score of .639813. This is the model we will use for our final decision tree
+
+```{r, fig.height = 40, fig.width = 80}
 plot(as.party(tree_final))
 ```
+
 
 ### Finding the best threshold for the final model
 
@@ -611,14 +644,27 @@ plot(as.party(tree_final))
 tree_prob <- predict(tree_final, data.tree[valid, ], type = "prob")[, 2] 
 rocCurve_tree <- roc(data.tree$is_canceled[valid], tree_prob, quiet = TRUE)
 treeThresh <- coords(rocCurve_tree, x = "best", best.method = "closest.topleft")
+
+tree_class <- as.factor(ifelse(tree_prob >= treeThresh$threshold, 1, 0))
+fscore_final_tree <- confusionMatrix(tree_class, data.tree$is_canceled[valid], positive = "1")$byClass["F1"]
+
+fscore_final_tree
 treeThresh
+auc(rocCurve_tree)
 ```
+
+The final model has a F1 score of .6398, a threshold of .265, and an AUC of .8405.
+
 
 Variable Importance for the final model
 
 ```{r}
 tree_final$variable.importance 
 ```
+- All variables except for `has_company` were used for major splits. This same variable has one of the lowest importances, but it is not the lowest. It is important to keep it in the data as it can be used as a surrogate split. 
+
+
+
 
 ## Random Forest
 
